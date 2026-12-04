@@ -31,6 +31,10 @@ class RepoRepository @Inject constructor(
     suspend fun search(type: SourceType, query: String, page: Int = 1): List<RepoSummary> =
         source(type).searchRepos(query, page)
 
+    /** Looks up one repository by owner and name; null if it does not exist. */
+    suspend fun getRepo(type: SourceType, owner: String, name: String): RepoSummary? =
+        source(type).getRepo(owner, name)
+
     suspend fun track(summary: RepoSummary): Long =
         dao.insert(TrackedRepo(source = summary.source, owner = summary.owner, name = summary.name).toEntity())
 

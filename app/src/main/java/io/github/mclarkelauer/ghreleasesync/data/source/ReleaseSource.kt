@@ -11,6 +11,8 @@ import io.github.mclarkelauer.ghreleasesync.domain.model.SourceType
 interface ReleaseSource {
     val type: SourceType
     suspend fun searchRepos(query: String, page: Int = 1): List<RepoSummary>
+    /** One repository by owner and name, or null if it does not exist (or is not visible). */
+    suspend fun getRepo(owner: String, name: String): RepoSummary?
     suspend fun listReleases(owner: String, name: String, page: Int = 1): List<Release>
     suspend fun latestRelease(owner: String, name: String, includePrereleases: Boolean): Release?
 }

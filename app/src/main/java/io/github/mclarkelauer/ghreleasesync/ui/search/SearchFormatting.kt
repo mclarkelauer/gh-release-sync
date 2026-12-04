@@ -1,5 +1,6 @@
 package io.github.mclarkelauer.ghreleasesync.ui.search
 
+import io.github.mclarkelauer.ghreleasesync.domain.model.RepoReference
 import io.github.mclarkelauer.ghreleasesync.domain.model.RepoSummary
 import io.github.mclarkelauer.ghreleasesync.domain.model.SourceType
 import retrofit2.HttpException
@@ -37,4 +38,20 @@ internal fun searchErrorMessage(error: Throwable): String = when (error) {
     }
     is IOException -> "Network error. Check your connection and try again."
     else -> error.message?.takeIf { it.isNotBlank() } ?: "Search failed."
+}
+
+// A web address in free text: starts at a word boundary, ends at whitespace or a bracket/quote.
+private val URL_IN_TEXT = Regex("""(?i)(?<![\w.@-])(?:https?://|www\.|github\.com/)[^\s<>"'()\[\]{}]+""")
+private val WHITESPACE = Regex("\\s+")
+private const val MAX_SHARED_QUERY = 256
+
+/**
+ * The search text for text shared into the app: the first URL in it that names a repository
+ * (shares often wrap the link in a title or a sentence), otherwise the whole text on one line.
+ */
+internal fun searchQueryForSharedText(text: String): String {
+    val repoUrl = URL_IN_TEXT.findAll(text)
+        .map { it.value.trimEnd('.', ',', ';', ':', '!', '?') }
+        .firstOrNull { RepoReference.parse(it) != null }
+    return repoUrl ?: text.trim().replace(WHITESPACE, " ").take(MAX_SHARED_QUERY)
 }

@@ -49,4 +49,44 @@ class SearchFormattingTest {
         assertEquals("weird", searchErrorMessage(IllegalStateException("weird")))
         assertEquals("Search failed.", searchErrorMessage(IllegalStateException()))
     }
+
+    @Test
+    fun `shared text uses the first repository url in it`() {
+        assertEquals(
+            "https://github.com/mclarkelauer/gh-release-sync",
+            searchQueryForSharedText("Check this out: https://github.com/mclarkelauer/gh-release-sync"),
+        )
+        assertEquals(
+            "https://github.com/owner/repo/releases/tag/v1.2",
+            searchQueryForSharedText("owner/repo v1.2\nhttps://github.com/owner/repo/releases/tag/v1.2"),
+        )
+    }
+
+    @Test
+    fun `shared text skips urls that are not repositories`() {
+        assertEquals(
+            "https://github.com/owner/repo",
+            searchQueryForSharedText("https://example.com/post and https://github.com/owner/repo"),
+        )
+    }
+
+    @Test
+    fun `shared text drops trailing punctuation and brackets around the url`() {
+        assertEquals("https://github.com/owner/repo", searchQueryForSharedText("See https://github.com/owner/repo."))
+        assertEquals("https://github.com/owner/repo", searchQueryForSharedText("[repo](https://github.com/owner/repo)"))
+        assertEquals("https://github.com/owner/repo", searchQueryForSharedText("<https://github.com/owner/repo>"))
+    }
+
+    @Test
+    fun `shared text finds urls without a scheme`() {
+        assertEquals("github.com/owner/repo", searchQueryForSharedText("try github.com/owner/repo today"))
+        assertEquals("www.github.com/owner/repo", searchQueryForSharedText("www.github.com/owner/repo"))
+    }
+
+    @Test
+    fun `shared text without a repository url is used whole on one line`() {
+        assertEquals("owner/repo", searchQueryForSharedText("  owner/repo \n"))
+        assertEquals("a nice tool https://example.com/x", searchQueryForSharedText("a nice\n tool  https://example.com/x"))
+        assertEquals(256, searchQueryForSharedText("x".repeat(1_000)).length)
+    }
 }

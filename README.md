@@ -5,6 +5,8 @@ An Android app that tracks GitHub releases and downloads their files as raw data
 ## Features (planned)
 
 - Search GitHub and track repositories
+- Add a repository by GitHub URL (`https://github.com/owner/name`, including release and tree links, or `git@github.com:owner/name.git`) or by full name (`owner/name`, or `owner\name`)
+- Share a GitHub link from another app (browser, chat) into gh-release-sync to look it up
 - Browse releases and download any asset directly
 - Per-repo filename filter (regex); every matching asset downloads
 - Per-repo choice: keep old versions or replace with the latest
