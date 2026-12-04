@@ -15,15 +15,17 @@ import io.github.mclarkelauer.ghreleasesync.domain.model.Release
 import io.github.mclarkelauer.ghreleasesync.domain.model.TrackedRepo
 import io.github.mclarkelauer.ghreleasesync.domain.model.matchingAssets
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Starts and observes release downloads. Each (repo, tag) is one unique WorkManager job, so
- * downloads keep running after the user leaves the screen. Enqueueing a release that is already
- * queued or running is a no-op (ExistingWorkPolicy.KEEP).
+ * Starts and observes release downloads. Each (repo, tag) is one unique WorkManager chain, so
+ * downloads keep running after the user leaves the screen. Enqueueing a release that already has a
+ * queued or running job appends the new job after it (ExistingWorkPolicy.APPEND_OR_REPLACE): nothing
+ * is dropped, and the second job skips files the first one finished. A failed or cancelled chain is replaced.
  */
 @Singleton
 class DownloadScheduler @Inject constructor(
@@ -39,19 +41,23 @@ class DownloadScheduler @Inject constructor(
         if (assets.isEmpty()) return
         val names = assets.map { it.name }
         val urls = assets.map { it.downloadUrl }
-        val estimated = names.sumOf { it.length } + urls.sumOf { it.length } + 8 * assets.size
-        val input = if (estimated <= MAX_INPUT_CHARS) {
-            Data.Builder()
-                .putLong(DownloadWorker.KEY_REPO_ID, repo.id)
-                .putString(DownloadWorker.KEY_TAG, release.tag)
-                .putStringArray(DownloadWorker.KEY_ASSET_NAMES, names.toTypedArray())
-                .putStringArray(DownloadWorker.KEY_ASSET_URLS, urls.toTypedArray())
-                .putLongArray(DownloadWorker.KEY_ASSET_SIZES, assets.map { it.sizeBytes }.toLongArray())
-                .build()
+        val estimated = estimatedInputBytes(listOf(release.tag) + names + urls, longCount = assets.size + 1)
+        val full = if (estimated <= MAX_INPUT_BYTES) {
+            try {
+                Data.Builder()
+                    .putLong(DownloadWorker.KEY_REPO_ID, repo.id)
+                    .putString(DownloadWorker.KEY_TAG, release.tag)
+                    .putStringArray(DownloadWorker.KEY_ASSET_NAMES, names.toTypedArray())
+                    .putStringArray(DownloadWorker.KEY_ASSET_URLS, urls.toTypedArray())
+                    .putLongArray(DownloadWorker.KEY_ASSET_SIZES, assets.map { it.sizeBytes }.toLongArray())
+                    .build()
+            } catch (e: IllegalStateException) {
+                null // Over WorkManager's 10 KB limit after all.
+            }
         } else {
-            nameOnlyInput(repo.id, release.tag, names)
+            null
         }
-        submit(repo.id, release.tag, names, input)
+        submit(repo.id, release.tag, names, full ?: nameOnlyInput(repo.id, release.tag, names))
     }
 
     /**
@@ -66,6 +72,15 @@ class DownloadScheduler @Inject constructor(
     fun cancel(repoId: Long, tag: String) {
         workManager.cancelUniqueWork(uniqueWorkName(repoId, tag))
     }
+
+    /**
+     * Release tags of this repo's jobs that are queued, blocked or running. Retention never deletes
+     * their folders. Includes the calling job's own tag when called from a worker.
+     */
+    suspend fun activeTags(repoId: Long): Set<String> =
+        workManager.getWorkInfosByTagFlow(repoWorkTag(repoId)).first()
+            .filter { !it.state.isFinished }
+            .mapNotNullTo(HashSet()) { parseJobTags(it.tags)?.first }
 
     /** State of the job for one release, or null when there is none (or it was cancelled). */
     fun observe(repoId: Long, tag: String): Flow<DownloadState?> =
@@ -85,26 +100,33 @@ class DownloadScheduler @Inject constructor(
         }
 
     private fun nameOnlyInput(repoId: Long, tag: String, assetNames: List<String>): Data {
-        val fits = assetNames.sumOf { it.length } <= MAX_INPUT_CHARS
-        return Data.Builder()
+        fun base() = Data.Builder()
             .putLong(DownloadWorker.KEY_REPO_ID, repoId)
             .putString(DownloadWorker.KEY_TAG, tag)
-            .apply {
-                // Too many names to carry: fall back to "every matching asset".
-                if (fits) putStringArray(DownloadWorker.KEY_ASSET_NAMES, assetNames.toTypedArray())
+        if (namesFit(tag, assetNames)) {
+            try {
+                return base().putStringArray(DownloadWorker.KEY_ASSET_NAMES, assetNames.toTypedArray()).build()
+            } catch (e: IllegalStateException) {
+                // Over the limit after all; fall through.
             }
-            .build()
+        }
+        // Too many names to carry: the worker downloads "every matching asset" instead.
+        return base().build()
     }
 
+    private fun namesFit(tag: String, assetNames: List<String>): Boolean =
+        estimatedInputBytes(listOf(tag) + assetNames, longCount = 1) <= MAX_INPUT_BYTES
+
     private fun submit(repoId: Long, tag: String, assetNames: List<String>, input: Data) {
-        val tagNames = if (assetNames.sumOf { it.length } <= MAX_INPUT_CHARS) assetNames else emptyList()
+        // Tags must describe what the worker will really do: no names means "every matching asset".
+        val tagNames = if (input.getStringArray(DownloadWorker.KEY_ASSET_NAMES) != null) assetNames else emptyList()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(input)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
             .apply { jobTags(repoId, tag, tagNames).forEach { addTag(it) } }
             .build()
-        workManager.enqueueUniqueWork(uniqueWorkName(repoId, tag), ExistingWorkPolicy.KEEP, request)
+        workManager.enqueueUniqueWork(uniqueWorkName(repoId, tag), ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     private fun WorkInfo.toDownloadState(): DownloadState? {
@@ -113,8 +135,37 @@ class DownloadScheduler @Inject constructor(
     }
 
     private companion object {
-        /** WorkManager input is capped at 10 KB; stay well below it. */
-        const val MAX_INPUT_CHARS = 8_000
         const val BACKOFF_SECONDS = 30L
     }
 }
+
+/** WorkManager input is capped at 10 KB (10,240 serialized bytes); stay well below it. */
+internal const val MAX_INPUT_BYTES = 8_000
+
+/**
+ * Upper estimate of the serialized size of job input holding [strings] and [longCount] longs.
+ * Strings count their encoded bytes ([encodedLength]) plus per-entry overhead.
+ */
+internal fun estimatedInputBytes(strings: List<String>, longCount: Int): Int =
+    strings.sumOf { encodedLength(it) + STRING_OVERHEAD_BYTES } + longCount * LONG_BYTES + KEYS_OVERHEAD_BYTES
+
+/**
+ * Bytes [s] takes in Java's modified UTF-8 (what DataOutputStream.writeUTF writes): 1 byte for
+ * U+0001..U+007F, 2 for U+0000 and up to U+07FF, 3 otherwise (each half of a surrogate pair counts 3).
+ * Never less than the standard UTF-8 size, so it is a safe bound either way.
+ */
+internal fun encodedLength(s: String): Int {
+    var bytes = 0
+    for (c in s) {
+        bytes += when {
+            c.code in 0x0001..0x007F -> 1
+            c.code <= 0x07FF -> 2
+            else -> 3
+        }
+    }
+    return bytes
+}
+
+private const val STRING_OVERHEAD_BYTES = 8
+private const val LONG_BYTES = 8
+private const val KEYS_OVERHEAD_BYTES = 256

@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,6 +21,7 @@ import io.github.mclarkelauer.ghreleasesync.R
 import io.github.mclarkelauer.ghreleasesync.data.repository.RepoRepository
 import io.github.mclarkelauer.ghreleasesync.domain.model.Asset
 import io.github.mclarkelauer.ghreleasesync.domain.model.TrackedRepo
+import io.github.mclarkelauer.ghreleasesync.domain.model.VersionRetention
 import io.github.mclarkelauer.ghreleasesync.domain.model.matchingAssets
 import kotlinx.coroutines.CancellationException
 import retrofit2.HttpException
@@ -35,6 +37,7 @@ class DownloadWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val repository: RepoRepository,
     private val downloader: AssetDownloader,
+    private val scheduler: DownloadScheduler,
 ) : CoroutineWorker(appContext, params) {
 
     private var foreground = false
@@ -59,6 +62,7 @@ class DownloadWorker @AssistedInject constructor(
                 setProgress(progressData(progress))
                 if (foreground) updateNotification(repo, tag, progress)
             }
+            applyRetention(repo, tag)
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -98,6 +102,34 @@ class DownloadWorker @AssistedInject constructor(
         if (names.isNullOrEmpty()) return release.matchingAssets(repo.assetFilter)
         val wanted = names.toSet()
         return release.assets.filter { it.name in wanted }
+    }
+
+    /**
+     * REPLACE_WITH_LATEST cleanup after a successful job. Runs only when this job's tag is the repo's
+     * latest release (respecting the pre-release setting) and every matching asset of it is on disk.
+     * Folders of this repo's queued or running jobs are kept. Any failure here skips the cleanup;
+     * the download itself already succeeded.
+     */
+    private suspend fun applyRetention(repo: TrackedRepo, tag: String) {
+        if (repo.retention != VersionRetention.REPLACE_WITH_LATEST) return
+        try {
+            val latest = repository.latestRelease(repo) ?: return
+            val matching = latest.matchingAssets(repo.assetFilter)
+            val onDisk = downloader.downloadedFiles(repo).downloadedNames(latest.tag, matching)
+            val apply = shouldApplyRetention(
+                retention = repo.retention,
+                jobTag = tag,
+                latestTag = latest.tag,
+                matchingNames = matching.mapTo(HashSet()) { it.name },
+                onDiskNames = onDisk,
+            )
+            if (!apply) return
+            downloader.removeOtherTagFolders(repo, keepTag = tag) { scheduler.activeTags(repo.id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Skipped cleanup of old releases for ${repo.fullName}", e)
+        }
     }
 
     private fun fail(message: String): Result = Result.failure(workDataOf(KEY_ERROR to message))
@@ -160,6 +192,7 @@ class DownloadWorker @AssistedInject constructor(
         private const val KEY_FILES_TOTAL = "files_total"
 
         const val CHANNEL_ID = "downloads"
+        private const val TAG = "DownloadWorker"
         private const val NOTIFICATION_ID_BASE = 0x10000
         private const val NOTIFICATION_INTERVAL_MS = 1_000L
         private const val MAX_RETRIES = 3

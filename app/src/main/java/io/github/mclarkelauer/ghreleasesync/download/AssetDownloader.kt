@@ -8,7 +8,6 @@ import androidx.documentfile.provider.DocumentFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.mclarkelauer.ghreleasesync.domain.model.Asset
 import io.github.mclarkelauer.ghreleasesync.domain.model.TrackedRepo
-import io.github.mclarkelauer.ghreleasesync.domain.model.VersionRetention
 import io.github.mclarkelauer.ghreleasesync.settings.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -41,14 +40,12 @@ internal const val ACCESS_LOST_MESSAGE = "The app lost access to the download fo
 data class DownloadResult(
     val downloaded: List<String>,
     val skipped: List<String>,
-    /** Tag folders removed by REPLACE_WITH_LATEST. */
-    val removedTagFolders: List<String>,
 )
 
 /**
  * Downloads release assets into the user's Storage Access Framework folder.
  *
- * Layout: `<tree root>/<owner>__<name>/<tag>/<asset>` (see DownloadLayout.kt). Each asset streams
+ * Layout: `<tree root>/<forge>/<owner>__<name>/<tag>/<asset>` (see DownloadLayout.kt). Each asset streams
  * into `<asset>.part` and is renamed when complete, so a file with the final name is always whole.
  * Call it from a worker ([DownloadWorker]); use [DownloadScheduler] to start downloads.
  */
@@ -74,7 +71,7 @@ class AssetDownloader @Inject constructor(
     /**
      * Downloads [assets] of release [tag] for [repo]. Throws [DownloadException] for problems that
      * retrying will not fix and [IOException] for ones it might. Already-complete files are skipped.
-     * When every asset succeeds and the repo uses REPLACE_WITH_LATEST, the repo's other tag folders are deleted.
+     * Never deletes other releases; retention is [removeOtherTagFolders], decided by [DownloadWorker].
      */
     suspend fun download(
         repo: TrackedRepo,
@@ -83,9 +80,10 @@ class AssetDownloader @Inject constructor(
         onProgress: suspend (DownloadProgress) -> Unit = {},
     ): DownloadResult = withContext(Dispatchers.IO) {
         val root = requireRoot()
-        val (repoDir, tagDir) = folderLock.withLock {
-            val repoDir = root.findOrCreateDir(repoFolderName(repo.owner, repo.name))
-            repoDir to repoDir.findOrCreateDir(tagFolderName(tag))
+        val tagDir = folderLock.withLock {
+            root.findOrCreateDir(forgeFolderName(repo.source))
+                .findOrCreateDir(repoFolderName(repo.owner, repo.name))
+                .findOrCreateDir(tagFolderName(tag))
         }
 
         val total = assets.sumOf { it.sizeBytes.coerceAtLeast(0) }
@@ -110,20 +108,40 @@ class AssetDownloader @Inject constructor(
             onProgress(DownloadProgress(doneBefore, total, assets.getOrNull(index + 1)?.name, index + 1, assets.size))
         }
 
-        val removed = if (repo.retention == VersionRetention.REPLACE_WITH_LATEST) {
-            folderLock.withLock { removeOtherTags(repoDir, tag) }
-        } else {
-            emptyList()
+        DownloadResult(downloaded, skipped)
+    }
+
+    /**
+     * REPLACE_WITH_LATEST cleanup: deletes every tag folder of [repo] except [keepTag]'s and those of
+     * the tags [protectedTags] returns (jobs still queued or running). [protectedTags] is called while
+     * holding the folder lock, so no job can create a folder between the snapshot and the delete.
+     * Only direct children of `<forge>/<owner>__<name>/` are touched. Returns the deleted folder names.
+     */
+    suspend fun removeOtherTagFolders(
+        repo: TrackedRepo,
+        keepTag: String,
+        protectedTags: suspend () -> Set<String>,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val root = requireRoot()
+        folderLock.withLock {
+            val repoDir = root.findFile(forgeFolderName(repo.source))?.takeIf { it.isDirectory }
+                ?.findFile(repoFolderName(repo.owner, repo.name))?.takeIf { it.isDirectory }
+                ?: return@withLock emptyList<String>()
+            val folders = repoDir.listFiles().filter { it.isDirectory }
+            val names = tagFoldersToDelete(folders.mapNotNull { it.name }, keepTag, protectedTags()).toSet()
+            folders.filter { it.name in names }.mapNotNull { dir ->
+                dir.name.takeIf { runCatching { dir.delete() }.getOrDefault(false) }
+            }
         }
-        DownloadResult(downloaded, skipped, removed)
     }
 
     /** What is on disk for [repo]: tag folder to (file name to size). Partial ".part" files are left out. */
     suspend fun downloadedFiles(repo: TrackedRepo): DownloadedFiles = withContext(Dispatchers.IO) {
         val uri = settingsStore.settings.first().downloadFolderUri ?: return@withContext DownloadedFiles.EMPTY
         val root = openRoot(uri) ?: return@withContext DownloadedFiles.EMPTY
-        val repoDir = root.findFile(repoFolderName(repo.owner, repo.name))
-            ?.takeIf { it.isDirectory } ?: return@withContext DownloadedFiles.EMPTY
+        val repoDir = root.findFile(forgeFolderName(repo.source))?.takeIf { it.isDirectory }
+            ?.findFile(repoFolderName(repo.owner, repo.name))?.takeIf { it.isDirectory }
+            ?: return@withContext DownloadedFiles.EMPTY
         val map = repoDir.listFiles().filter { it.isDirectory }.mapNotNull { dir ->
             val name = dir.name ?: return@mapNotNull null
             name to dir.listFiles()
@@ -172,6 +190,8 @@ class AssetDownloader @Inject constructor(
 
         if (!supportsRename(temp.uri)) {
             // The provider cannot rename: write the final file directly and delete it if anything fails.
+            // Fallback trade-off: an existing copy (wrong or unknown size) is deleted before the new
+            // download finishes, so a failed download leaves no file at all for this asset.
             temp.delete()
             existing?.delete()
             val target = dir.createFile(MIME_BINARY, finalName) ?: throw IOException("Could not create \"$finalName\".")
@@ -186,6 +206,13 @@ class AssetDownloader @Inject constructor(
         if (!renamed) {
             temp.delete()
             throw IOException("Could not rename \"$tempName\" to \"$finalName\".")
+        }
+        // Some providers adjust or de-duplicate names on rename. A file under another name would never
+        // match the skip check or the "Downloaded" mark, and every retry would add a copy.
+        val actual = temp.name
+        if (actual != finalName) {
+            temp.delete()
+            throw DownloadException("The storage provider renamed \"$finalName\" to \"$actual\". Choose a different download folder.")
         }
     }
 
@@ -241,15 +268,6 @@ class AssetDownloader @Inject constructor(
             ?.use { c -> c.moveToFirst() && (c.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0 }
             ?: false
     }.getOrDefault(false)
-
-    /** Deletes every tag folder of [repoDir] except [keepTag]'s. Only touches direct children of [repoDir]. */
-    private fun removeOtherTags(repoDir: DocumentFile, keepTag: String): List<String> {
-        val folders = repoDir.listFiles().filter { it.isDirectory }
-        val names = tagFoldersToDelete(folders.mapNotNull { it.name }, keepTag).toSet()
-        return folders.filter { it.name in names }.mapNotNull { dir ->
-            dir.name.takeIf { runCatching { dir.delete() }.getOrDefault(false) }
-        }
-    }
 
     // endregion
 

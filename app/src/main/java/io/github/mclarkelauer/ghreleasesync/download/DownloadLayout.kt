@@ -1,12 +1,15 @@
 package io.github.mclarkelauer.ghreleasesync.download
 
 import io.github.mclarkelauer.ghreleasesync.domain.model.Asset
+import io.github.mclarkelauer.ghreleasesync.domain.model.SourceType
+import io.github.mclarkelauer.ghreleasesync.domain.model.VersionRetention
 
 /*
  * Pure naming rules for the download folder. Layout under the chosen tree root:
  *
- *   <owner>__<name>/<tag>/<asset file>
+ *   <forge>/<owner>__<name>/<tag>/<asset file>      e.g. github/octocat__hello/v1.0/app.zip
  *
+ * The forge folder keeps the same owner/name on two forges apart (and out of each other's retention).
  * Every segment is sanitized, so a hostile tag or asset name can never escape its folder.
  */
 
@@ -49,7 +52,10 @@ private fun String.safeTake(n: Int): String {
     return substring(0, end)
 }
 
-/** Folder for one repository, e.g. "octocat__hello-world". */
+/** Top-level folder for one forge, e.g. "github". */
+internal fun forgeFolderName(source: SourceType): String = sanitizeSegment(source.name.lowercase(), "forge")
+
+/** Folder for one repository inside its forge folder, e.g. "octocat__hello-world". */
 internal fun repoFolderName(owner: String, name: String): String =
     sanitizeSegment("${sanitizeSegment(owner, "owner")}__${sanitizeSegment(name, "repo")}", "repo")
 
@@ -63,16 +69,39 @@ internal fun assetFileName(assetName: String): String = sanitizeSegment(assetNam
 internal fun partFileName(finalName: String): String = finalName + PART_SUFFIX
 
 /** Relative path of an asset under the tree root, as segments. */
-internal fun assetPath(owner: String, name: String, tag: String, assetName: String): List<String> =
-    listOf(repoFolderName(owner, name), tagFolderName(tag), assetFileName(assetName))
+internal fun assetPath(source: SourceType, owner: String, name: String, tag: String, assetName: String): List<String> =
+    listOf(forgeFolderName(source), repoFolderName(owner, name), tagFolderName(tag), assetFileName(assetName))
+
+/**
+ * Whether REPLACE_WITH_LATEST may clean up after a successful download of [jobTag]: only when the
+ * repo uses that retention, [jobTag] is the repo's latest release ([latestTag]; null when the lookup
+ * failed), and every asset of it matching the filter ([matchingNames]) is on disk ([onDiskNames]).
+ */
+internal fun shouldApplyRetention(
+    retention: VersionRetention,
+    jobTag: String,
+    latestTag: String?,
+    matchingNames: Set<String>,
+    onDiskNames: Set<String>,
+): Boolean =
+    retention == VersionRetention.REPLACE_WITH_LATEST &&
+        latestTag != null &&
+        jobTag == latestTag &&
+        matchingNames.isNotEmpty() &&
+        onDiskNames.containsAll(matchingNames)
 
 /**
  * Which child folders of a repo folder REPLACE_WITH_LATEST removes after [keepTag] finished:
- * every folder except the one for [keepTag]. Hidden folders (leading dot) are never ours and are left alone.
+ * every folder except [keepTag]'s and those of [protectedTags] (release tags of this repo's jobs
+ * that are still queued or running). Hidden folders (leading dot) are never ours and are left alone.
  */
-internal fun tagFoldersToDelete(existingFolders: Collection<String>, keepTag: String): List<String> {
-    val keep = tagFolderName(keepTag)
-    return existingFolders.filter { it != keep && it.isNotEmpty() && !it.startsWith('.') }
+internal fun tagFoldersToDelete(
+    existingFolders: Collection<String>,
+    keepTag: String,
+    protectedTags: Set<String> = emptySet(),
+): List<String> {
+    val keep = protectedTags.mapTo(HashSet()) { tagFolderName(it) } + tagFolderName(keepTag)
+    return existingFolders.filter { it !in keep && it.isNotEmpty() && !it.startsWith('.') }
 }
 
 /**

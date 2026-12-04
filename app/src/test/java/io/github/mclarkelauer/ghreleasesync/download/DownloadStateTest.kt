@@ -59,4 +59,18 @@ class DownloadStateTest {
         assertFalse(uniqueWorkName(1, "v1") == uniqueWorkName(2, "v1"))
         assertFalse(uniqueWorkName(1, "v1") == uniqueWorkName(1, "v2"))
     }
+
+    @Test
+    fun `input size counts encoded bytes, not characters`() {
+        assertEquals(3, encodedLength("abc"))
+        assertEquals(2, encodedLength("\u00e9"))
+        assertEquals(3, encodedLength("\u6587"))
+        assertEquals(6, encodedLength("\uD83D\uDE00"))
+        assertEquals(2, encodedLength("\u0000"))
+        assertTrue(encodedLength("\u6587".repeat(100)) >= "\u6587".repeat(100).toByteArray(Charsets.UTF_8).size)
+        val ascii = estimatedInputBytes(listOf("a".repeat(100)), longCount = 1)
+        val cjk = estimatedInputBytes(listOf("\u6587".repeat(100)), longCount = 1)
+        assertEquals(200, cjk - ascii)
+        assertTrue(estimatedInputBytes(List(50) { "x".repeat(200) }, 0) > MAX_INPUT_BYTES)
+    }
 }

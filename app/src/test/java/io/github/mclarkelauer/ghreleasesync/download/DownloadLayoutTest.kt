@@ -1,6 +1,8 @@
 package io.github.mclarkelauer.ghreleasesync.download
 
 import io.github.mclarkelauer.ghreleasesync.domain.model.Asset
+import io.github.mclarkelauer.ghreleasesync.domain.model.SourceType
+import io.github.mclarkelauer.ghreleasesync.domain.model.VersionRetention
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -58,13 +60,17 @@ class DownloadLayoutTest {
     }
 
     @Test
-    fun `folder layout is owner__name, tag, asset`() {
+    fun `folder layout is forge, owner__name, tag, asset`() {
+        assertEquals("github", forgeFolderName(SourceType.GITHUB))
         assertEquals("octocat__hello-world", repoFolderName("octocat", "hello-world"))
         assertEquals(
-            listOf("octocat__hello-world", "v1.0", "app.zip"),
-            assetPath("octocat", "hello-world", "v1.0", "app.zip"),
+            listOf("github", "octocat__hello-world", "v1.0", "app.zip"),
+            assetPath(SourceType.GITHUB, "octocat", "hello-world", "v1.0", "app.zip"),
         )
-        assertEquals(listOf("o__n", "release1.0", "fw.bin"), assetPath("o", "n", "release/1.0", "fw.bin"))
+        assertEquals(
+            listOf("github", "o__n", "release1.0", "fw.bin"),
+            assetPath(SourceType.GITHUB, "o", "n", "release/1.0", "fw.bin"),
+        )
         assertEquals("fw.bin.part", partFileName("fw.bin"))
     }
 
@@ -84,6 +90,53 @@ class DownloadLayoutTest {
     fun `retention leaves hidden folders and handles nothing to delete`() {
         assertEquals(emptyList<String>(), tagFoldersToDelete(listOf(".thumbnails", "v1"), "v1"))
         assertEquals(emptyList<String>(), tagFoldersToDelete(emptyList(), "v1"))
+    }
+
+    @Test
+    fun `retention keeps folders of in-flight jobs`() {
+        val existing = listOf("v1.0", "v1.1", "v2.0", "release1.5")
+        assertEquals(
+            listOf("v1.0"),
+            tagFoldersToDelete(existing, keepTag = "v2.0", protectedTags = setOf("v1.1", "release/1.5")),
+        )
+    }
+
+    private val matching = setOf("fw.bin", "fw.bin.sha256")
+
+    private fun retention(
+        jobTag: String = "v2.0",
+        latestTag: String? = "v2.0",
+        onDisk: Set<String> = matching,
+        mode: VersionRetention = VersionRetention.REPLACE_WITH_LATEST,
+    ) = shouldApplyRetention(mode, jobTag, latestTag, matching, onDisk)
+
+    @Test
+    fun `retention applies to the newest release once every matching asset is on disk`() {
+        assertTrue(retention())
+    }
+
+    @Test
+    fun `retention never runs for an older release`() {
+        assertFalse(retention(jobTag = "v1.0"))
+    }
+
+    @Test
+    fun `single asset of the newest release does not trigger retention until all matching are present`() {
+        assertFalse(retention(onDisk = setOf("fw.bin")))
+        assertTrue(retention(onDisk = setOf("fw.bin", "fw.bin.sha256", "unrelated.txt")))
+    }
+
+    @Test
+    fun `a job that skipped every file still applies retention for the newest release`() {
+        // The worker checks what is on disk, not what this job wrote, so an all-skipped job qualifies.
+        assertTrue(retention(onDisk = matching))
+    }
+
+    @Test
+    fun `retention is skipped when the latest lookup failed, for keep-all, or with nothing matching`() {
+        assertFalse(retention(latestTag = null))
+        assertFalse(retention(mode = VersionRetention.KEEP_ALL))
+        assertFalse(shouldApplyRetention(VersionRetention.REPLACE_WITH_LATEST, "v2", "v2", emptySet(), emptySet()))
     }
 
     @Test
