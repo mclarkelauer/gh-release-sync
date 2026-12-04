@@ -40,6 +40,16 @@ class RepoRepository @Inject constructor(
     suspend fun releases(repo: TrackedRepo, page: Int = 1): List<Release> =
         source(repo.source).listReleases(repo.owner, repo.name, page)
 
+    /** Finds release [tag] in the first [maxPages] pages of the repo's releases, or null. */
+    suspend fun findRelease(repo: TrackedRepo, tag: String, maxPages: Int = 5): Release? {
+        for (page in 1..maxPages) {
+            val list = releases(repo, page)
+            list.firstOrNull { it.tag == tag }?.let { return it }
+            if (list.isEmpty()) break
+        }
+        return null
+    }
+
     suspend fun latestRelease(repo: TrackedRepo): Release? =
         source(repo.source).latestRelease(repo.owner, repo.name, repo.includePrereleases)
 }
