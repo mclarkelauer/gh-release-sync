@@ -94,7 +94,13 @@ fun SearchScreen(
         val direct = state.directMatch
         when {
             direct != null ->
-                DirectMatchList(state = state, direct = direct, onTrack = viewModel::track, onRetry = viewModel::retry)
+                DirectMatchList(
+                    state = state,
+                    direct = direct,
+                    onTrack = viewModel::track,
+                    onRetryLookup = viewModel::retryLookup,
+                    onRetrySearch = viewModel::retrySearch,
+                )
 
             state.error != null && state.results.isEmpty() ->
                 ErrorState(message = state.error.orEmpty(), onRetry = viewModel::retry)
@@ -137,7 +143,8 @@ private fun DirectMatchList(
     state: SearchUiState,
     direct: DirectMatchItem,
     onTrack: (RepoSummary) -> Unit,
-    onRetry: () -> Unit,
+    onRetryLookup: () -> Unit,
+    onRetrySearch: () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize()) {
         state.error?.let { error ->
@@ -152,7 +159,7 @@ private fun DirectMatchList(
         }
         item(key = "direct-header") { SectionHeader("Direct match") }
         item(key = "direct") {
-            DirectMatchRow(direct = direct, onTrack = onTrack, onRetry = onRetry)
+            DirectMatchRow(direct = direct, onTrack = onTrack, onRetry = onRetryLookup)
             HorizontalDivider()
         }
         if (state.showsSearchResults) {
@@ -164,7 +171,14 @@ private fun DirectMatchList(
                     }
                 }
 
-                state.searchedQuery != null && state.results.isEmpty() && state.error == null ->
+                state.error != null && state.results.isEmpty() -> item(key = "results-failed") {
+                    // The error text is shown at the top of the list.
+                    TextButton(onClick = onRetrySearch, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text("Retry search")
+                    }
+                }
+
+                state.searchedQuery != null && state.results.isEmpty() ->
                     item(key = "results-empty") {
                         Text(
                             "No other repositories found for \"${state.searchedQuery}\".",

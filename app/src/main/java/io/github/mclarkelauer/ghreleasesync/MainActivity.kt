@@ -2,6 +2,7 @@ package io.github.mclarkelauer.ghreleasesync
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -49,16 +50,29 @@ class MainActivity : ComponentActivity() {
 
     private fun repoIdFrom(intent: Intent?): Long? {
         if (intent == null || launchedFromHistory(intent)) return null
-        return intent.getLongExtra(EXTRA_REPO_ID, -1L).takeIf { it > 0 }
+        return readExtras { intent.getLongExtra(EXTRA_REPO_ID, -1L) }?.takeIf { it > 0 }
     }
 
     private fun sharedTextFrom(intent: Intent?): String? {
         if (intent == null || launchedFromHistory(intent)) return null
         if (intent.action != Intent.ACTION_SEND) return null
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val text = readExtras { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }
         if (text.isNullOrBlank()) return null
         return searchQueryForSharedText(text)
     }
+
+    /**
+     * Reading one extra unparcels the whole bundle, and a share from another app may carry extras
+     * that fail to unparcel (BadParcelableException and friends). Ignore such an intent rather than
+     * crash on launch.
+     */
+    private inline fun <T> readExtras(read: () -> T): T? =
+        try {
+            read()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Ignoring intent with unreadable extras", e)
+            null
+        }
 
     // Reopened from Recents: the task's root intent still carries the original extras.
     private fun launchedFromHistory(intent: Intent): Boolean =
@@ -66,5 +80,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_REPO_ID = "io.github.mclarkelauer.ghreleasesync.extra.REPO_ID"
+        private const val TAG = "MainActivity"
     }
 }

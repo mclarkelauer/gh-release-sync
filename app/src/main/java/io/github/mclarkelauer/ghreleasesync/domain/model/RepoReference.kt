@@ -31,6 +31,8 @@ object RepoReference {
     )
 
     // GitHub owners: alphanumerics and single hyphens, not at either end, at most 39 characters.
+    // A few legacy accounts predate these rules (double or trailing hyphens); they don't parse, so
+    // they fall back to keyword search instead of a direct match.
     private val GITHUB_OWNER = Regex("^[A-Za-z0-9](?:-?[A-Za-z0-9])*$")
     private val GITHUB_NAME = Regex("^[A-Za-z0-9._-]+$")
 
