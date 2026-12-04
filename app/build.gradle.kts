@@ -38,6 +38,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Lets a debug build sit next to the Obtainium-installed release.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
             // R8 stays off until release builds have been exercised on a device.
