@@ -1,0 +1,106 @@
+name: Release
+
+# Every commit that lands on main becomes a signed GitHub release with the APK attached.
+# Obtainium (or any GitHub-release tracker) picks it up from the Releases page.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Manual runs from other branches must never publish a signed "latest" release.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      # versionCode comes from this workflow's run number. Do not rename or recreate
+      # this workflow: the counter would restart and versionCodes would go backwards.
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        env:
+          KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KSP: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KA: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KP: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KS" ]  && missing="$missing RELEASE_KEYSTORE_BASE64"
+          [ -z "$KSP" ] && missing="$missing RELEASE_KEYSTORE_PASSWORD"
+          [ -z "$KA" ]  && missing="$missing RELEASE_KEY_ALIAS"
+          [ -z "$KP" ]  && missing="$missing RELEASE_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. Releases must be signed with the same key every time, so nothing is published."
+            exit 1
+          fi
+
+      - name: Decode keystore
+        env:
+          KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build signed release APK
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          CLIENT_ID: ${{ vars.GH_OAUTH_CLIENT_ID }}
+        run: |
+          args="-PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME"
+          if [ -n "$CLIENT_ID" ]; then
+            args="$args -PgithubClientId=$CLIENT_ID"
+          else
+            echo "::warning::Repository variable GH_OAUTH_CLIENT_ID is not set; GitHub sign-in will be disabled in this build."
+          fi
+          ./gradlew --no-daemon $args assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "gh-release-sync-$VERSION_NAME.apk"
+
+      - name: Verify signature matches the release key
+        env:
+          # SHA-256 of the release signing certificate. Every release must match it,
+          # or installed copies can't update.
+          EXPECTED_CERT_SHA256: ea199f8f4befafefa499b75f3abfea601ff474fc5159041c4fdf2bc64deab184
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs "gh-release-sync-$VERSION_NAME.apk")
+          echo "$certs"
+          actual=$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [ "$actual" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK is signed with $actual, expected $EXPECTED_CERT_SHA256. Not publishing."
+            exit 1
+          fi
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Automated release of \`${GITHUB_SHA::7}\`."
+            echo
+            echo "## Changes"
+            git log -1 --pretty=format:'%s%n%n%b' | sed '/^Co-Authored-By:/d;/^Claude-Session:/d'
+          } > notes.md
+          gh release create "v$VERSION_NAME" "gh-release-sync-$VERSION_NAME.apk" \
+            --title "v$VERSION_NAME" --notes-file notes.md --target "$GITHUB_SHA"
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

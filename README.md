@@ -21,6 +21,24 @@ Requirements: Android Studio (or the Android SDK) and JDK 17.
 2. Put its client ID in `gradle.properties` (`githubClientId=...`). The client ID is public, so it is safe to commit.
 3. Build: `./gradlew assembleDebug`
 
+## Installing
+
+Every commit to `main` publishes a signed APK as a GitHub release (`v0.1.N`). The easiest way to install and stay updated is [Obtainium](https://github.com/ImranR98/Obtainium): add `https://github.com/Mclarkelauer/gh-release-sync` as an app. You can also download the APK from the [Releases](https://github.com/Mclarkelauer/gh-release-sync/releases) page.
+
+## Releases
+
+`.github/workflows/release.yml` runs on every push to `main`. It builds a release APK, signs it, verifies the signature, and publishes it as release `v0.1.<run number>`. It needs these repository settings:
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `RELEASE_KEYSTORE_BASE64` | Secret | Base64 of the release keystore (`.jks`) |
+| `RELEASE_KEYSTORE_PASSWORD` | Secret | Keystore password |
+| `RELEASE_KEY_ALIAS` | Secret | Key alias |
+| `RELEASE_KEY_PASSWORD` | Secret | Key password |
+| `GH_OAUTH_CLIENT_ID` | Variable | OAuth app client ID for device sign-in (optional; sign-in is disabled without it) |
+
+If any secret is missing, the workflow fails instead of publishing an unsigned build. Every release must be signed with the same key, or installed copies can't update.
+
 ## Architecture
 
 Kotlin, Jetpack Compose, Hilt, Room, WorkManager, Retrofit + OkHttp, kotlinx.serialization, DataStore, Storage Access Framework.

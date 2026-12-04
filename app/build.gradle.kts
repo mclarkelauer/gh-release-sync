@@ -15,16 +15,38 @@ android {
         applicationId = "io.github.mclarkelauer.ghreleasesync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI passes these from the release workflow (-PversionCode=N -PversionName=0.1.N).
+        versionCode = providers.gradleProperty("versionCode").map(String::toInt).getOrElse(1)
+        versionName = providers.gradleProperty("versionName").getOrElse("0.1.0-dev")
 
         val clientId = providers.gradleProperty("githubClientId").getOrElse("")
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$clientId\"")
     }
 
+    // Release signing comes from environment variables set by the release workflow.
+    // Without them (local builds), release builds are left unsigned.
+    val keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Lets a debug build sit next to the Obtainium-installed release.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
-            isMinifyEnabled = true
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
+            // R8 stays off until release builds have been exercised on a device.
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
