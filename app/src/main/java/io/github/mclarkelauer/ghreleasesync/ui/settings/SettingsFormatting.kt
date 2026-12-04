@@ -15,6 +15,9 @@ internal fun intervalLabel(hours: Long): String = when (hours) {
     else -> "Every $hours hours"
 }
 
+/** One-line hint under the interval choices, e.g. "Next automatic check: every 6 hours, when online." */
+internal fun scheduleHint(hours: Long): String = "Next automatic check: ${intervalLabel(hours).lowercase()}, when online."
+
 /** User-facing text for how the device flow ended. */
 internal fun signInResultMessage(result: DeviceFlowResult): String = when (result) {
     DeviceFlowResult.SUCCESS -> "Signed in to GitHub."

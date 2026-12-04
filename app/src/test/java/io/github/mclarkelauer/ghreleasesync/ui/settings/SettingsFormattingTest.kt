@@ -21,6 +21,12 @@ class SettingsFormattingTest {
     }
 
     @Test
+    fun `schedule hint`() {
+        assertEquals("Next automatic check: every 6 hours, when online.", scheduleHint(6))
+        assertEquals("Next automatic check: once a day, when online.", scheduleHint(24))
+    }
+
+    @Test
     fun `every result has a distinct message`() {
         val messages = DeviceFlowResult.entries.map { signInResultMessage(it) }
         assertEquals(messages.size, messages.toSet().size)

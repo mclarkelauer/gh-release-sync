@@ -351,6 +351,7 @@ private fun UpdateChecksSection(
                 }
             }
         }
+        HelpText(scheduleHint(selectedHours))
     }
 }
 
