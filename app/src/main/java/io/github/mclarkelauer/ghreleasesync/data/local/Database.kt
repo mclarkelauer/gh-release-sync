@@ -77,6 +77,23 @@ interface TrackedRepoDao {
     @Update
     suspend fun update(repo: TrackedRepoEntity)
 
+    /** Writes only the result of a release check, so it cannot overwrite settings saved meanwhile. */
+    @Query("UPDATE tracked_repos SET lastSeenTag = :lastSeenTag, lastCheckedAtEpochMs = :lastCheckedAtEpochMs WHERE id = :id")
+    suspend fun updateCheckResult(id: Long, lastSeenTag: String?, lastCheckedAtEpochMs: Long)
+
+    /** Writes only the user's per-repo settings, so it cannot overwrite a check result saved meanwhile. */
+    @Query(
+        "UPDATE tracked_repos SET assetFilter = :assetFilter, includePrereleases = :includePrereleases, " +
+            "autoDownload = :autoDownload, retention = :retention WHERE id = :id",
+    )
+    suspend fun updateSettings(
+        id: Long,
+        assetFilter: String,
+        includePrereleases: Boolean,
+        autoDownload: Boolean,
+        retention: String,
+    )
+
     @Delete
     suspend fun delete(repo: TrackedRepoEntity)
 }

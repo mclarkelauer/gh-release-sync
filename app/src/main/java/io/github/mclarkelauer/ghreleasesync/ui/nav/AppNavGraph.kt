@@ -11,6 +11,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,9 +47,23 @@ private val tabs = listOf(
  * package and owns its ViewModel; only this file wires them together.
  */
 @Composable
-fun AppNavGraph() {
+fun AppNavGraph(
+    /** Repo to open on its release screen (from a notification), or null. */
+    openRepoId: Long? = null,
+    onOpenRepoHandled: () -> Unit = {},
+) {
     val nav = rememberNavController()
     val current by nav.currentBackStackEntryAsState()
+    LaunchedEffect(openRepoId) {
+        if (openRepoId != null) {
+            // Single-top by hand: launchSingleTop matches on the route pattern, so it would also reuse
+            // the open release screen (and its ViewModel) when it shows a different repo.
+            val top = nav.currentBackStackEntry
+            val showing = top?.destination?.route == Routes.RELEASE && top?.arguments?.getLong("repoId") == openRepoId
+            if (!showing) nav.navigate(Routes.release(openRepoId))
+            onOpenRepoHandled()
+        }
+    }
     Scaffold(
         bottomBar = {
             NavigationBar {

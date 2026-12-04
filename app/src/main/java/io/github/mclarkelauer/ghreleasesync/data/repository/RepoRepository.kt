@@ -10,6 +10,7 @@ import io.github.mclarkelauer.ghreleasesync.domain.model.SourceType
 import io.github.mclarkelauer.ghreleasesync.domain.model.TrackedRepo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +35,14 @@ class RepoRepository @Inject constructor(
         dao.insert(TrackedRepo(source = summary.source, owner = summary.owner, name = summary.name).toEntity())
 
     suspend fun update(repo: TrackedRepo) = dao.update(repo.toEntity())
+
+    /** Saves only the per-repo settings of [repo] (filter, pre-releases, auto-download, retention). */
+    suspend fun updateSettings(repo: TrackedRepo) =
+        dao.updateSettings(repo.id, repo.assetFilter, repo.includePrereleases, repo.autoDownload, repo.retention.name)
+
+    /** Saves only the result of a release check: the latest tag seen and when the check ran. */
+    suspend fun updateCheckResult(id: Long, lastSeenTag: String?, checkedAt: Instant) =
+        dao.updateCheckResult(id, lastSeenTag, checkedAt.toEpochMilli())
 
     suspend fun untrack(repo: TrackedRepo) = dao.delete(repo.toEntity())
 

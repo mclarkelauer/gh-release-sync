@@ -5,6 +5,7 @@ import io.github.mclarkelauer.ghreleasesync.domain.model.Asset
 import io.github.mclarkelauer.ghreleasesync.domain.model.Release
 import io.github.mclarkelauer.ghreleasesync.domain.model.RepoSummary
 import io.github.mclarkelauer.ghreleasesync.domain.model.SourceType
+import retrofit2.HttpException
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,7 +30,13 @@ class GitHubSource @Inject constructor(
             // /releases/latest skips pre-releases, so take the newest from the list instead.
             listReleases(owner, name).firstOrNull()
         } else {
-            runCatching { api.latestRelease(owner, name).toDomain() }.getOrNull()
+            try {
+                api.latestRelease(owner, name).toDomain()
+            } catch (e: HttpException) {
+                // 404 means the repo has no published (non-pre-release) release yet. Other errors
+                // (rate limit, network) propagate so callers such as the background check can react.
+                if (e.code() == 404) null else throw e
+            }
         }
 }
 
