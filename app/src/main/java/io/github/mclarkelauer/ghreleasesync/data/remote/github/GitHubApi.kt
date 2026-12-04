@@ -16,6 +16,12 @@ interface GitHubApi {
         @Query("per_page") perPage: Int = 30,
     ): SearchReposResponse
 
+    @GET("repos/{owner}/{repo}")
+    suspend fun getRepo(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+    ): RepoDto
+
     @GET("repos/{owner}/{repo}/releases")
     suspend fun listReleases(
         @Path("owner") owner: String,

@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -51,6 +52,9 @@ fun AppNavGraph(
     /** Repo to open on its release screen (from a notification), or null. */
     openRepoId: Long? = null,
     onOpenRepoHandled: () -> Unit = {},
+    /** Text shared into the app, to show in Search, or null. The Search screen calls the handler once it takes it. */
+    sharedSearchText: String? = null,
+    onSharedSearchTextHandled: () -> Unit = {},
 ) {
     val nav = rememberNavController()
     val current by nav.currentBackStackEntryAsState()
@@ -64,19 +68,18 @@ fun AppNavGraph(
             onOpenRepoHandled()
         }
     }
+    LaunchedEffect(sharedSearchText) {
+        if (sharedSearchText != null && nav.currentBackStackEntry?.destination?.route != Routes.SEARCH) {
+            nav.navigateToTab(Routes.SEARCH)
+        }
+    }
     Scaffold(
         bottomBar = {
             NavigationBar {
                 tabs.forEach { tab ->
                     NavigationBarItem(
                         selected = current?.destination?.route == tab.route,
-                        onClick = {
-                            nav.navigate(tab.route) {
-                                popUpTo(Routes.TRACKED) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { nav.navigateToTab(tab.route) },
                         icon = { Icon(tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) },
                     )
@@ -88,12 +91,22 @@ fun AppNavGraph(
             composable(Routes.TRACKED) {
                 TrackedReposScreen(onOpenRepo = { id -> nav.navigate(Routes.release(id)) })
             }
-            composable(Routes.SEARCH) { SearchScreen() }
+            composable(Routes.SEARCH) {
+                SearchScreen(sharedText = sharedSearchText, onSharedTextHandled = onSharedSearchTextHandled)
+            }
             composable(Routes.SETTINGS) { SettingsScreen() }
             composable(
                 Routes.RELEASE,
                 arguments = listOf(navArgument("repoId") { type = NavType.LongType }),
             ) { ReleaseDetailScreen(onBack = { nav.popBackStack() }) }
         }
+    }
+}
+
+private fun NavHostController.navigateToTab(route: String) {
+    navigate(route) {
+        popUpTo(Routes.TRACKED) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

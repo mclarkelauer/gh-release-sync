@@ -18,8 +18,15 @@ class GitHubSource @Inject constructor(
     override val type = SourceType.GITHUB
 
     override suspend fun searchRepos(query: String, page: Int): List<RepoSummary> =
-        api.searchRepos(query, page).items.map {
-            RepoSummary(SourceType.GITHUB, it.owner.login, it.name, it.description, it.stars)
+        api.searchRepos(query, page).items.map { it.toSummary() }
+
+    override suspend fun getRepo(owner: String, name: String): RepoSummary? =
+        try {
+            // Owner and name come from the response, so a renamed repo (GitHub redirects) and
+            // differently cased input resolve to the canonical owner/name.
+            api.getRepo(owner, name).toSummary()
+        } catch (e: HttpException) {
+            if (e.code() == 404) null else throw e
         }
 
     override suspend fun listReleases(owner: String, name: String, page: Int): List<Release> =
@@ -39,6 +46,9 @@ class GitHubSource @Inject constructor(
             }
         }
 }
+
+private fun RepoDto.toSummary() =
+    RepoSummary(SourceType.GITHUB, owner.login, name, description, stars)
 
 private fun ReleaseDto.toDomain() = Release(
     tag = tagName,

@@ -30,7 +30,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,10 +46,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mclarkelauer.ghreleasesync.domain.model.RepoSummary
 
 @Composable
-fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
+fun SearchScreen(
+    /** Text shared into the app, to fill in and search; null when there is none. */
+    sharedText: String? = null,
+    onSharedTextHandled: () -> Unit = {},
+    viewModel: SearchViewModel = hiltViewModel(),
+) {
     val query by viewModel.query.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(sharedText) {
+        if (sharedText != null) {
+            viewModel.onSharedText(sharedText)
+            onSharedTextHandled()
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -56,7 +70,7 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text("Search GitHub repositories") },
+            placeholder = { Text("Search, or paste a repo URL or owner/name") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -77,7 +91,17 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
 
+        val direct = state.directMatch
         when {
+            direct != null ->
+                DirectMatchList(
+                    state = state,
+                    direct = direct,
+                    onTrack = viewModel::track,
+                    onRetryLookup = viewModel::retryLookup,
+                    onRetrySearch = viewModel::retrySearch,
+                )
+
             state.error != null && state.results.isEmpty() ->
                 ErrorState(message = state.error.orEmpty(), onRetry = viewModel::retry)
 
@@ -85,7 +109,10 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 
             query.isBlank() ->
-                MessageState("Search GitHub by name or keyword, then track a repository to follow its releases.")
+                MessageState(
+                    "Search GitHub by name or keyword, or paste a repository URL or owner/name. " +
+                        "Then track a repository to follow its releases.",
+                )
 
             state.searchedQuery != null && state.results.isEmpty() ->
                 MessageState("No repositories found for \"${state.searchedQuery}\".")
@@ -108,6 +135,103 @@ fun SearchScreen(viewModel: SearchViewModel = hiltViewModel()) {
             }
         }
     }
+}
+
+/** The repository the query names, on top, then (for plain "owner/name" text) the keyword results. */
+@Composable
+private fun DirectMatchList(
+    state: SearchUiState,
+    direct: DirectMatchItem,
+    onTrack: (RepoSummary) -> Unit,
+    onRetryLookup: () -> Unit,
+    onRetrySearch: () -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        state.error?.let { error ->
+            item(key = "error") {
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
+        item(key = "direct-header") { SectionHeader("Direct match") }
+        item(key = "direct") {
+            DirectMatchRow(direct = direct, onTrack = onTrack, onRetry = onRetryLookup)
+            HorizontalDivider()
+        }
+        if (state.showsSearchResults) {
+            item(key = "results-header") { SectionHeader("Search results") }
+            when {
+                state.loading && state.results.isEmpty() -> item(key = "results-loading") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                state.error != null && state.results.isEmpty() -> item(key = "results-failed") {
+                    // The error text is shown at the top of the list.
+                    TextButton(onClick = onRetrySearch, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text("Retry search")
+                    }
+                }
+
+                state.searchedQuery != null && state.results.isEmpty() ->
+                    item(key = "results-empty") {
+                        Text(
+                            "No other repositories found for \"${state.searchedQuery}\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+
+                else -> items(state.results, key = { it.summary.key() }) { item ->
+                    SearchResultRow(item = item, onTrack = { onTrack(item.summary) })
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectMatchRow(direct: DirectMatchItem, onTrack: (RepoSummary) -> Unit, onRetry: () -> Unit) {
+    val result = direct.result
+    if (result != null) {
+        SearchResultRow(item = result, onTrack = { onTrack(result.summary) })
+        return
+    }
+    ListItem(
+        headlineContent = {
+            Text(direct.ref.fullName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        supportingContent = {
+            when {
+                direct.loading -> Text("Looking up\u2026")
+                direct.error != null -> Text(direct.error, color = MaterialTheme.colorScheme.error)
+                direct.notFound -> Text("Repository not found")
+            }
+        },
+        trailingContent = {
+            when {
+                direct.loading -> CircularProgressIndicator(Modifier.size(24.dp))
+                direct.error != null -> TextButton(onClick = onRetry) { Text("Retry") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+    )
 }
 
 @Composable
