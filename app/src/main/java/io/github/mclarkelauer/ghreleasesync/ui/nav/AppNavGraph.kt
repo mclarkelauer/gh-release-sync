@@ -1,0 +1,84 @@
+package io.github.mclarkelauer.ghreleasesync.ui.nav
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import io.github.mclarkelauer.ghreleasesync.ui.release.ReleaseDetailScreen
+import io.github.mclarkelauer.ghreleasesync.ui.search.SearchScreen
+import io.github.mclarkelauer.ghreleasesync.ui.settings.SettingsScreen
+import io.github.mclarkelauer.ghreleasesync.ui.tracked.TrackedReposScreen
+
+object Routes {
+    const val TRACKED = "tracked"
+    const val SEARCH = "search"
+    const val SETTINGS = "settings"
+    const val RELEASE = "release/{repoId}"
+    fun release(repoId: Long) = "release/$repoId"
+}
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab(Routes.TRACKED, "Tracked", Icons.Filled.List),
+    Tab(Routes.SEARCH, "Search", Icons.Filled.Search),
+    Tab(Routes.SETTINGS, "Settings", Icons.Filled.Settings),
+)
+
+/**
+ * Navigation contract shared by all features. Each screen lives in its own ui/<feature>
+ * package and owns its ViewModel; only this file wires them together.
+ */
+@Composable
+fun AppNavGraph() {
+    val nav = rememberNavController()
+    val current by nav.currentBackStackEntryAsState()
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                tabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = current?.destination?.route == tab.route,
+                        onClick = {
+                            nav.navigate(tab.route) {
+                                popUpTo(Routes.TRACKED) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(nav, startDestination = Routes.TRACKED, modifier = Modifier.padding(padding)) {
+            composable(Routes.TRACKED) {
+                TrackedReposScreen(onOpenRepo = { id -> nav.navigate(Routes.release(id)) })
+            }
+            composable(Routes.SEARCH) { SearchScreen() }
+            composable(Routes.SETTINGS) { SettingsScreen() }
+            composable(
+                Routes.RELEASE,
+                arguments = listOf(navArgument("repoId") { type = NavType.LongType }),
+            ) { ReleaseDetailScreen(onBack = { nav.popBackStack() }) }
+        }
+    }
+}

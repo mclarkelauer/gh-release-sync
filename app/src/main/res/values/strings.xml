@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">gh-release-sync</string>
+    <string name="channel_updates">Release updates</string>
+</resources>
