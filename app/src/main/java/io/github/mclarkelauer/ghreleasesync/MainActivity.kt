@@ -37,8 +37,12 @@ class MainActivity : ComponentActivity() {
         repoIdFrom(intent)?.let { pendingRepoId.value = it }
     }
 
-    private fun repoIdFrom(intent: Intent?): Long? =
-        intent?.getLongExtra(EXTRA_REPO_ID, -1L)?.takeIf { it > 0 }
+    private fun repoIdFrom(intent: Intent?): Long? {
+        if (intent == null) return null
+        // Reopened from Recents: the task's root intent still carries the notification's extra.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        return intent.getLongExtra(EXTRA_REPO_ID, -1L).takeIf { it > 0 }
+    }
 
     companion object {
         const val EXTRA_REPO_ID = "io.github.mclarkelauer.ghreleasesync.extra.REPO_ID"

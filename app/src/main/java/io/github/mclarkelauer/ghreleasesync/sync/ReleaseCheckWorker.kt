@@ -63,17 +63,23 @@ class ReleaseCheckWorker @AssistedInject constructor(
 
     /** Checks one repo and records the result. Returns the update to notify about, if any. */
     private suspend fun checkRepo(repo: TrackedRepo): ReleaseUpdate? {
+        // Taken before the fetch: a release published while it runs is newer than this and is
+        // still treated as new on the next check.
+        val checkedAt = Instant.now()
         val latest = repository.latestRelease(repo)
         val decision = decideCheck(
             lastSeenTag = repo.lastSeenTag,
             latestTag = latest?.tag,
+            latestPublishedAt = latest?.publishedAt,
+            previousCheckAt = repo.lastCheckedAt,
             autoDownload = repo.autoDownload,
             hasMatchingAssets = latest?.matchingAssets(repo.assetFilter)?.isNotEmpty() == true,
         )
-        repository.updateCheckResult(repo.id, decision.tagToRecord, Instant.now())
-        if (latest == null) return null
-        if (decision.download) downloads.enqueue(repo, latest)
-        if (!decision.notify) return null
+        // Enqueue before saving the tag: if the process dies in between, the next run sees the
+        // old tag and enqueues again (the scheduler appends to or replaces the existing job).
+        if (latest != null && decision.download) downloads.enqueue(repo, latest)
+        repository.updateCheckResult(repo.id, decision.tagToRecord, checkedAt)
+        if (latest == null || !decision.notify) return null
         return ReleaseUpdate(
             repoId = repo.id,
             fullName = repo.fullName,

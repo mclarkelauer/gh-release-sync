@@ -56,7 +56,11 @@ fun AppNavGraph(
     val current by nav.currentBackStackEntryAsState()
     LaunchedEffect(openRepoId) {
         if (openRepoId != null) {
-            nav.navigate(Routes.release(openRepoId))
+            // Single-top by hand: launchSingleTop matches on the route pattern, so it would also reuse
+            // the open release screen (and its ViewModel) when it shows a different repo.
+            val top = nav.currentBackStackEntry
+            val showing = top?.destination?.route == Routes.RELEASE && top?.arguments?.getLong("repoId") == openRepoId
+            if (!showing) nav.navigate(Routes.release(openRepoId))
             onOpenRepoHandled()
         }
     }
