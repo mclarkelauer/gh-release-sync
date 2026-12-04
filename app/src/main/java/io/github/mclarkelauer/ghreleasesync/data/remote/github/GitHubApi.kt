@@ -29,6 +29,10 @@ interface GitHubApi {
         @Path("owner") owner: String,
         @Path("repo") repo: String,
     ): ReleaseDto
+
+    /** The signed-in user. Fails with 401 when there is no valid token. */
+    @GET("user")
+    suspend fun currentUser(): OwnerDto
 }
 
 @Serializable
